@@ -1,0 +1,69 @@
+(api) {
+	reverse_proxy {
+		# Finds every API container and spreads requests over them.
+		dynamic a {
+			name api
+			port 3000
+			refresh 5s
+		}
+		# Not least_conn: a stopped container has no connections, so it would keep being picked.
+		lb_policy round_robin
+		# Give up quickly on a container that is gone, leaving time to try another.
+		lb_try_duration 5s
+		transport http {
+			dial_timeout 500ms
+		}
+	}
+}
+
+# SITE_ADDRESS is a domain (HTTPS is then automatic) or ":80" for plain HTTP.
+{$SITE_ADDRESS::80} {
+	log
+
+	header {
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	handle /api/* {
+		# Live seat updates must reach the browser at once, so they are not compressed.
+		@compressible not path */live
+		encode @compressible zstd gzip
+		import api
+	}
+
+	# Pictures of real films. The API keeps its own copies of them.
+	handle /tmdb/* {
+		import api
+	}
+
+	# Built files have a hash in their name, so they never change.
+	handle /assets/* {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server {
+			precompressed br gzip
+		}
+	}
+
+	handle {
+		root * /srv
+		@images path /posters/* /stills/* /icons/* /favicon.svg
+		header @images Cache-Control "public, max-age=86400"
+		@pages not path /posters/* /stills/* /icons/* /favicon.svg
+		header @pages Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server {
+			precompressed br gzip
+		}
+	}
+
+	handle_errors {
+		header Cache-Control "no-store"
+		respond "{err.status_code} {err.status_text}"
+	}
+}

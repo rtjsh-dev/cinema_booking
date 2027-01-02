@@ -1,0 +1,248 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  customer
+  admin
+}
+
+enum SeatCategory {
+  standard
+  premium
+}
+
+enum SeatStatus {
+  available
+  reserved
+  sold
+}
+
+enum BookingStatus {
+  pending
+  confirmed
+  expired
+  cancelled
+}
+
+enum PaymentStatus {
+  processing
+  succeeded
+  failed
+  refund_pending
+  refunded
+}
+
+
+model User {
+  id              String           @id @default(uuid(7)) @db.Uuid
+  email           String           @unique
+  passwordHash    String           @map("password_hash")
+  role            Role             @default(customer)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  refreshTokens   RefreshToken[]
+  passwordResets  PasswordReset[]
+  bookings        Booking[]
+  idempotencyKeys IdempotencyKey[]
+  @@map("users")
+}
+
+/// Tokens from one login share a family. Replaying a rotated token ends the family.
+model RefreshToken {
+  tokenHash String    @id @map("token_hash")
+  familyId  String    @map("family_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  rotatedAt DateTime? @map("rotated_at") @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([familyId])
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model PasswordReset {
+  tokenHash String   @id @map("token_hash")
+  userId    String   @map("user_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@map("password_resets")
+}
+
+model Film {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  slug        String     @unique
+  title       String
+  tagline     String
+  synopsis    String
+  director    String
+  cast        String[]
+  genres      String[]
+  certificate String
+  runtimeMin  Int        @map("runtime_min")
+  releaseDate DateTime   @map("release_date") @db.Date
+  posterUrl   String     @map("poster_url")
+  stillUrl    String     @map("still_url")
+  /// { bg, ink, accent }: the colours the site takes on for this film.
+  theme       Json
+  /// Where the film came from. Empty for the demo films.
+  tmdbId      Int?       @unique @map("tmdb_id")
+  /// When its details were last read from TMDB.
+  syncedAt    DateTime?  @map("synced_at") @db.Timestamptz
+  /// Shown on the site. Films that have left cinemas are kept for the tickets that mention them.
+  listed      Boolean    @default(true)
+  showtimes   Showtime[]
+  @@map("films")
+}
+
+model Cinema {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  slug     String   @unique
+  name     String
+  city     String
+  address  String
+  /// IANA name. Dates and times on the site are local to the cinema.
+  timezone String
+  screens  Screen[]
+  @@map("cinemas")
+}
+
+model Screen {
+  id        String     @id @default(uuid(7)) @db.Uuid
+  cinemaId  String     @map("cinema_id") @db.Uuid
+  name      String
+  cinema    Cinema     @relation(fields: [cinemaId], references: [id])
+  seats     Seat[]
+  showtimes Showtime[]
+  @@unique([cinemaId, name])
+  @@map("screens")
+}
+
+model Seat {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  screenId   String         @map("screen_id") @db.Uuid
+  rowLabel   String         @map("row_label")
+  seatNumber Int            @map("seat_number")
+  /// Position on the plan. Gaps in x are aisles.
+  x          Int
+  y          Int
+  category   SeatCategory
+  screen     Screen         @relation(fields: [screenId], references: [id])
+  inventory  ShowtimeSeat[]
+  @@unique([screenId, rowLabel, seatNumber])
+  @@map("seats")
+}
+
+model Showtime {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  filmId    String         @map("film_id") @db.Uuid
+  screenId  String         @map("screen_id") @db.Uuid
+  startsAt  DateTime       @map("starts_at") @db.Timestamptz
+  /// When the screen is free again, including trailers and cleaning.
+  freeAt    DateTime       @map("free_at") @db.Timestamptz
+  format    String
+  film      Film           @relation(fields: [filmId], references: [id])
+  screen    Screen         @relation(fields: [screenId], references: [id])
+  seats     ShowtimeSeat[]
+  bookings  Booking[]
+  @@index([startsAt])
+  @@index([filmId, startsAt])
+  @@map("showtimes")
+}
+
+model ShowtimeSeat {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  showtimeId String        @map("showtime_id") @db.Uuid
+  seatId     String        @map("seat_id") @db.Uuid
+  priceCents Int           @map("price_cents")
+  status     SeatStatus    @default(available)
+  bookingId  String?       @map("booking_id") @db.Uuid
+  showtime   Showtime      @relation(fields: [showtimeId], references: [id], onDelete: Cascade)
+  seat       Seat          @relation(fields: [seatId], references: [id])
+  booking    Booking?      @relation(fields: [bookingId], references: [id])
+  history    BookingSeat[]
+  @@unique([showtimeId, seatId])
+  @@index([bookingId])
+  @@map("showtime_seats")
+}
+
+model Booking {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  /// Short reference people can read out at the door.
+  code       String         @unique
+  userId     String         @map("user_id") @db.Uuid
+  showtimeId String         @map("showtime_id") @db.Uuid
+  status     BookingStatus  @default(pending)
+  totalCents Int            @map("total_cents")
+  expiresAt  DateTime       @map("expires_at") @db.Timestamptz
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  user       User           @relation(fields: [userId], references: [id])
+  showtime   Showtime       @relation(fields: [showtimeId], references: [id])
+  seats      ShowtimeSeat[]
+  items      BookingSeat[]
+  payments   Payment[]
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([showtimeId])
+  @@map("bookings")
+}
+
+model BookingSeat {
+  bookingId      String       @map("booking_id") @db.Uuid
+  showtimeSeatId String       @map("showtime_seat_id") @db.Uuid
+  priceCents     Int          @map("price_cents")
+  releasedAt     DateTime?    @map("released_at") @db.Timestamptz
+  booking        Booking      @relation(fields: [bookingId], references: [id])
+  showtimeSeat   ShowtimeSeat @relation(fields: [showtimeSeatId], references: [id])
+  @@id([bookingId, showtimeSeatId])
+  @@map("booking_seats")
+}
+
+model Payment {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  bookingId   String        @map("booking_id") @db.Uuid
+  providerRef String        @unique @map("provider_ref")
+  amountCents Int           @map("amount_cents")
+  status      PaymentStatus @default(processing)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  booking     Booking       @relation(fields: [bookingId], references: [id])
+  @@index([bookingId, createdAt(sort: Desc)])
+  @@map("payments")
+}
+
+model IdempotencyKey {
+  userId      String   @map("user_id") @db.Uuid
+  key         String
+  requestHash String   @map("request_hash")
+  response    Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, key])
+  @@index([createdAt])
+  @@map("idempotency_keys")
+}
+
+model WebhookEvent {
+  providerEventId String   @id @map("provider_event_id")
+  receivedAt      DateTime @default(now()) @map("received_at") @db.Timestamptz
+  @@map("webhook_events")
+}
+
+/// Side effects, written in the same transaction as the change that causes them.
+/// The worker deletes a row once it is done.
+model Outbox {
+  id            BigInt   @id @default(autoincrement())
+  type          String
+  payload       Json
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz
+  lastError     String?  @map("last_error")
+  @@index([nextAttemptAt])
+  @@map("outbox")
+}

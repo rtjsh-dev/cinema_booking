@@ -1,0 +1,21 @@
+# dependencies
+node_modules/
+
+# build and test output
+dist/
+coverage/
+
+# our copies of TMDB's pictures
+.cache/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# Prisma generated client
+src/generated/
+
+# logs and OS files
+*.log
+.DS_Store

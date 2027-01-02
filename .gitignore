@@ -1,0 +1,7 @@
+# Passwords and keys, in this folder and every folder below it. Only the example is shared.
+.env
+.env.*
+!.env.example
+
+# Learning notes stay on this computer.
+/notes/
